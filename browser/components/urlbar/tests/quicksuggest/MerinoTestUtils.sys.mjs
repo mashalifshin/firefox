@@ -5,6 +5,9 @@ const lazy = {};
 
 ChromeUtils.defineESModuleGetters(lazy, {
   MerinoClient: "moz-src:///browser/components/urlbar/MerinoClient.sys.mjs",
+  QuickSuggest: "moz-src:///browser/components/urlbar/QuickSuggest.sys.mjs",
+  RedirectAdSupport:
+    "moz-src:///browser/components/ads/RedirectAdSupport.sys.mjs",
   UrlbarPrefs: "moz-src:///browser/components/urlbar/UrlbarPrefs.sys.mjs",
 });
 
@@ -31,6 +34,7 @@ const SEARCH_PARAMS = {
   QUERY: "q",
   SEQUENCE_NUMBER: "seq",
   SESSION_ID: "sid",
+  SUPPORTS_REDIRECT_ADS: "supports_redirect_ads",
 };
 
 const REQUIRED_SEARCH_PARAMS = [
@@ -107,8 +111,12 @@ class _MerinoTestUtils {
     // If you add other properties to `this`, null them in `uninit()`.
 
     if (!this.#server) {
-      this.#server = new MockMerinoServer(scope);
+      this.#server = new MockMerinoServer(scope, () =>
+        this.#expectedSupportsRedirectAds()
+      );
       this.enableClientCache(false);
+      lazy.RedirectAdSupport.supportsRedirectAds = async () =>
+        this.#supportsRedirectAds;
     }
     lazy.UrlbarPrefs.set("merino.timeoutMs", CLIENT_TIMEOUT_MS);
     scope.registerCleanupFunction?.(() => {
@@ -139,6 +147,43 @@ class _MerinoTestUtils {
     this.#server.uninit();
     this.#server = null;
     lazy.UrlbarPrefs.clear("merino.timeoutMs");
+    delete lazy.RedirectAdSupport.supportsRedirectAds;
+    this.#supportsRedirectAds = true;
+    this.#resetAmpSession();
+  }
+
+  /**
+   * Sets the value that `RedirectAdSupport.supportsRedirectAds()` returns, and
+   * clears the value kept for the current urlbar session.
+   *
+   * @param {any} value
+   *   The value. Tests can use a value that is not a boolean, or a function
+   *   that returns a promise.
+   */
+  setSupportsRedirectAds(value) {
+    this.#supportsRedirectAds = value;
+    lazy.RedirectAdSupport.supportsRedirectAds =
+      typeof value == "function" ? value : async () => value;
+    this.#resetAmpSession();
+  }
+
+  #resetAmpSession() {
+    lazy.QuickSuggest.getFeature?.(
+      "AmpSuggestions"
+    )?.resetSessionSupportsRedirectAds();
+  }
+
+  /**
+   * @returns {?string}
+   *   The `supports_redirect_ads` value that a request is expected to have, or
+   *   null if the param is not expected.
+   */
+  #expectedSupportsRedirectAds() {
+    let amp = lazy.QuickSuggest.getFeature?.("AmpSuggestions");
+    if (!amp?.isEnabled || typeof this.#supportsRedirectAds == "function") {
+      return null;
+    }
+    return String(!!this.#supportsRedirectAds);
   }
 
   /**
@@ -246,6 +291,7 @@ class _MerinoTestUtils {
   }
 
   #initDepth = 0;
+  #supportsRedirectAds = true;
   #server = null;
 }
 
@@ -271,9 +317,13 @@ class MockMerinoServer {
    * @param {object} scope
    *   The global JS scope where tests are being run. This allows the instance
    *   to access test helpers like `Assert` that are available in the scope.
+   * @param {() => ?string} [getExpectedSupportsRedirectAds]
+   *   Returns the `supports_redirect_ads` value to add to expected requests
+   *   that do not include it, or null to add nothing.
    */
-  constructor(scope) {
+  constructor(scope, getExpectedSupportsRedirectAds = () => null) {
     scope.info?.("MockMerinoServer constructor");
+    this.#getExpectedSupportsRedirectAds = getExpectedSupportsRedirectAds;
 
     for (let p of TEST_SCOPE_PROPERTIES) {
       this[p] = scope[p];
@@ -510,6 +560,20 @@ class MockMerinoServer {
       return { params: Object.fromEntries(params) };
     });
 
+    // An expected request with an undefined `supports_redirect_ads` means that
+    // the param must not be sent.
+    let supportsRedirectAds = this.#getExpectedSupportsRedirectAds();
+    for (let e of expected) {
+      let key = SEARCH_PARAMS.SUPPORTS_REDIRECT_ADS;
+      if (!e.params.hasOwnProperty(key)) {
+        if (supportsRedirectAds != null) {
+          e.params[key] = supportsRedirectAds;
+        }
+      } else if (e.params[key] === undefined) {
+        delete e.params[key];
+      }
+    }
+
     this.info("Checking requests");
     this.info("actual: " + JSON.stringify(actual));
     this.info("expect: " + JSON.stringify(expected));
@@ -715,6 +779,7 @@ class MockMerinoServer {
   }
 
   #httpServer = null;
+  #getExpectedSupportsRedirectAds;
   #url = null;
   #baseURL = null;
   #response = null;

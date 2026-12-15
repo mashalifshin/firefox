@@ -1154,6 +1154,28 @@ quick_suggest:
     send_in_pings:
       - quick-suggest
 
+  supports_redirect_ads:
+    type: boolean
+    description: |
+      The `supports_redirect_ads` value that Firefox sent to Merino in the
+      urlbar session of the suggestion. False means that an add-on that blocks
+      ad redirects is active, that the check failed, or that the value is not
+      known (for example, for offline suggestions). Recorded only in
+      "quicksuggest-impression" and "quicksuggest-click" pings.
+    bugs:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=TODO
+    data_reviews:
+      - https://bugzilla.mozilla.org/show_bug.cgi?id=TODO
+    data_sensitivity:
+      - technical
+    notification_emails:
+      - fx-search-telemetry@mozilla.com
+      - disco-team@mozilla.com
+      - ads-eng@mozilla.com
+    expires: never
+    send_in_pings:
+      - quick-suggest
+
   position:
     type: quantity
     unit: QuickSuggest position
